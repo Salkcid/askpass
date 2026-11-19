@@ -83,14 +83,30 @@ pub struct Origin {
     pub executable: String,
 }
 
+/// What the entered secret authorizes. It selects the dialog's wording and
+/// which identity fields are required.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// An administrator password for running a command as another user.
+    Sudo,
+    /// A response to an SSH prompt, such as a key passphrase.
+    Ssh,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
+    pub kind: Kind,
     pub reason: String,
     pub command: Vec<String>,
     pub working_directory: String,
     pub requesting_user: String,
     pub requesting_uid: u32,
-    pub run_as_user: String,
+    /// Required for sudo; not applicable to SSH.
+    pub run_as_user: Option<String>,
+    /// The authenticating program's own prompt; SSH only and required there.
+    pub prompt: Option<String>,
+    /// The process that asked for the secret; SSH only and required there.
+    pub prompt_process: Option<Origin>,
     pub origins: Vec<Origin>,
 }
 
@@ -106,6 +122,9 @@ pub fn parse_review(args: impl IntoIterator<Item = OsString>) -> Result<Review, 
     let mut requesting_user = None;
     let mut requesting_uid = None;
     let mut run_as_user = None;
+    let mut kind = None;
+    let mut prompt = None;
+    let mut prompt_process = None;
     let mut origins = Vec::new();
     let mut request_bytes = "--review".len();
 
@@ -133,22 +152,15 @@ pub fn parse_review(args: impl IntoIterator<Item = OsString>) -> Result<Review, 
             "--requesting-user" => set_once(&mut requesting_user, value, &option)?,
             "--requesting-uid" => set_once(&mut requesting_uid, value, &option)?,
             "--run-as-user" => set_once(&mut run_as_user, value, &option)?,
-            "--origin" => {
-                let (pid, executable) = value
-                    .split_once(':')
-                    .ok_or("origin must be PID:EXECUTABLE")?;
-                if executable.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err("origin must be PID:EXECUTABLE".into());
+            "--kind" => set_once(&mut kind, value, &option)?,
+            "--prompt" => set_once(&mut prompt, value, &option)?,
+            "--prompt-process" => {
+                let process = parse_origin(&value, "prompt process")?;
+                if prompt_process.replace(process).is_some() {
+                    return Err(format!("duplicate {option}"));
                 }
-                let pid = pid.parse::<u32>().map_err(|_| "invalid origin PID")?;
-                if pid == 0 {
-                    return Err("origin PID must be positive".into());
-                }
-                origins.push(Origin {
-                    pid,
-                    executable: executable.into(),
-                });
             }
+            "--origin" => origins.push(parse_origin(&value, "origin")?),
             _ => return Err(format!("unsupported option: {option}")),
         }
     }
@@ -169,16 +181,59 @@ pub fn parse_review(args: impl IntoIterator<Item = OsString>) -> Result<Review, 
     let requesting_uid = uid_text
         .parse::<u32>()
         .map_err(|_| "invalid requesting UID")?;
-    let run_as_user = required_nonempty(run_as_user, "run-as user")?;
+    let kind = match kind.as_deref() {
+        None | Some("sudo") => Kind::Sudo,
+        Some("ssh") => Kind::Ssh,
+        Some(_) => return Err("kind must be sudo or ssh".into()),
+    };
+    let (run_as_user, prompt, prompt_process) = match kind {
+        Kind::Sudo => {
+            if prompt.is_some() || prompt_process.is_some() {
+                return Err("prompt and prompt process require --kind ssh".into());
+            }
+            let run_as_user = required_nonempty(run_as_user, "run-as user")?;
+            (Some(run_as_user), None, None)
+        }
+        Kind::Ssh => {
+            if run_as_user.is_some() {
+                return Err("run-as user does not apply to --kind ssh".into());
+            }
+            let prompt = required_nonempty(prompt, "prompt")?;
+            let process = prompt_process.ok_or("missing prompt process")?;
+            (None, Some(prompt), Some(process))
+        }
+    };
 
     Ok(Review {
+        kind,
         reason,
         command,
         working_directory,
         requesting_user,
         requesting_uid,
         run_as_user,
+        prompt,
+        prompt_process,
         origins,
+    })
+}
+
+fn parse_origin(value: &str, name: &str) -> Result<Origin, String> {
+    let (pid, executable) = value
+        .split_once(':')
+        .ok_or_else(|| format!("{name} must be PID:EXECUTABLE"))?;
+    if executable.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("{name} must be PID:EXECUTABLE"));
+    }
+    let pid = pid
+        .parse::<u32>()
+        .map_err(|_| format!("invalid {name} PID"))?;
+    if pid == 0 {
+        return Err(format!("{name} PID must be positive"));
+    }
+    Ok(Origin {
+        pid,
+        executable: executable.into(),
     })
 }
 
@@ -265,12 +320,15 @@ mod tests {
         assert_eq!(
             parse_review(args).unwrap(),
             Review {
+                kind: Kind::Sudo,
                 reason: "  <b>Install</b>\n_é%&  ".into(),
                 command: vec!["/usr/bin/true".into()],
                 working_directory: "/tmp".into(),
                 requesting_user: "alice".into(),
                 requesting_uid: 1000,
-                run_as_user: "root".into(),
+                run_as_user: Some("root".into()),
+                prompt: None,
+                prompt_process: None,
                 origins: vec![
                     Origin {
                         pid: 42,
@@ -347,6 +405,9 @@ mod tests {
             "--requesting-uid",
             "--run-as-user",
             "--origin",
+            "--kind",
+            "--prompt",
+            "--prompt-process",
         ] {
             let mut args = valid();
             args.push(option.into());
@@ -384,6 +445,95 @@ mod tests {
             parse_review(args).unwrap_err(),
             "value for --origin is not UTF-8"
         );
+    }
+
+    fn valid_ssh() -> Vec<OsString> {
+        let mut args = valid();
+        args.truncate(args.len() - 2);
+        args.extend(
+            [
+                "--kind",
+                "ssh",
+                "--prompt",
+                "Enter passphrase for key '/home/alice/.ssh/id_ed25519': ",
+                "--prompt-process",
+                "77:/nix/store/x-openssh/bin/ssh",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        );
+        args
+    }
+
+    #[test]
+    fn kind_defaults_to_sudo_and_accepts_explicit_sudo() {
+        assert_eq!(parse_review(valid()).unwrap().kind, Kind::Sudo);
+        let mut args = valid();
+        args.extend(["--kind", "sudo"].into_iter().map(OsString::from));
+        let review = parse_review(args).unwrap();
+        assert_eq!(review.kind, Kind::Sudo);
+        assert_eq!(review.run_as_user.as_deref(), Some("root"));
+    }
+
+    #[test]
+    fn parses_ssh_prompt_and_prompt_process() {
+        let review = parse_review(valid_ssh()).unwrap();
+        assert_eq!(review.kind, Kind::Ssh);
+        assert_eq!(review.run_as_user, None);
+        assert_eq!(
+            review.prompt.as_deref(),
+            Some("Enter passphrase for key '/home/alice/.ssh/id_ed25519': ")
+        );
+        assert_eq!(
+            review.prompt_process,
+            Some(Origin {
+                pid: 77,
+                executable: "/nix/store/x-openssh/bin/ssh".into()
+            })
+        );
+    }
+
+    #[test]
+    fn enforces_fields_per_kind() {
+        for kind in ["", "SSH", "ssh ", "other"] {
+            let mut args = valid();
+            args.extend(["--kind", kind].into_iter().map(OsString::from));
+            assert_eq!(parse_review(args).unwrap_err(), "kind must be sudo or ssh");
+        }
+        let mut args = valid_ssh();
+        args.extend(["--run-as-user", "root"].into_iter().map(OsString::from));
+        assert!(parse_review(args).unwrap_err().contains("does not apply"));
+        for (option, name) in [
+            ("--prompt", "prompt"),
+            ("--prompt-process", "prompt process"),
+        ] {
+            let mut args = valid_ssh();
+            let index = args.iter().position(|arg| arg == option).unwrap();
+            args.drain(index..index + 2);
+            assert_eq!(parse_review(args).unwrap_err(), format!("missing {name}"));
+            let mut args = valid();
+            args.extend([option, "1:/bin/ssh"].into_iter().map(OsString::from));
+            assert!(parse_review(args)
+                .unwrap_err()
+                .contains("require --kind ssh"));
+            let mut args = valid_ssh();
+            args.extend([option, "1:/bin/ssh"].into_iter().map(OsString::from));
+            assert_eq!(
+                parse_review(args).unwrap_err(),
+                format!("duplicate {option}")
+            );
+        }
+        let mut args = valid_ssh();
+        replace(&mut args, "--prompt", "");
+        assert_eq!(parse_review(args).unwrap_err(), "prompt must not be empty");
+        for process in ["", "77", "0:/bin/ssh", "77:", "-1:/bin/ssh"] {
+            let mut args = valid_ssh();
+            replace(&mut args, "--prompt-process", process);
+            assert!(
+                parse_review(args).unwrap_err().contains("prompt process"),
+                "accepted {process:?}"
+            );
+        }
     }
 
     #[test]

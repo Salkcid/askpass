@@ -83,12 +83,29 @@ fn invalid_requests_fail_before_display_initialization_with_empty_stdout() {
     );
     let mut oversized = valid();
     oversized.extend(["--command-arg".into(), "x".repeat(16 * 1024).into()]);
+    let mut ssh_with_run_as = valid();
+    ssh_with_run_as.extend(
+        [
+            "--kind",
+            "ssh",
+            "--prompt",
+            "Passphrase: ",
+            "--prompt-process",
+            "7:/bin/ssh",
+        ]
+        .into_iter()
+        .map(OsString::from),
+    );
+    let mut unknown_kind = valid();
+    unknown_kind.extend(["--kind", "gpg"].into_iter().map(OsString::from));
     for (args, diagnostic) in [
         (vec![], "expected --review"),
         (missing, "missing run-as user"),
         (duplicate, "duplicate --reason"),
         (malformed, "origin must be PID:EXECUTABLE"),
         (oversized, "review request exceeds 16 KiB"),
+        (ssh_with_run_as, "run-as user does not apply to --kind ssh"),
+        (unknown_kind, "kind must be sudo or ssh"),
     ] {
         assert_failure(&finish(command().args(args)), diagnostic);
     }

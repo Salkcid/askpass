@@ -1,4 +1,4 @@
-use askpass::{parse_review, validate_stdout, write_password, Review};
+use askpass::{parse_review, validate_stdout, write_password, Kind, Review};
 use gtk::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -47,10 +47,27 @@ fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> std::process::Exit
     }
 }
 
+/// Window title, in-content heading, and secret field label for each kind.
+fn wording(kind: Kind) -> (&'static str, &'static str, &'static str) {
+    match kind {
+        Kind::Sudo => (
+            "Administrator access requested",
+            "Administrator access requested from:",
+            "_Password",
+        ),
+        Kind::Ssh => (
+            "SSH authentication requested",
+            "SSH authentication requested from:",
+            "_Passphrase",
+        ),
+    }
+}
+
 fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool>>) {
+    let (title, heading_text, secret_label) = wording(review.kind);
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Administrator access requested")
+        .title(title)
         .default_width(560)
         .build();
 
@@ -69,7 +86,7 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
     let sections = gtk::Box::new(gtk::Orientation::Vertical, 20);
 
     let origin = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let heading = text_label("Administrator access requested from:");
+    let heading = text_label(heading_text);
     let heading_style = gtk::pango::AttrList::new();
     heading_style.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
     heading_style.insert(gtk::pango::AttrFloat::new_scale(1.3));
@@ -86,8 +103,16 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
     sections.append(&reason);
 
     let identity = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    add_detail_row(&identity, "Run as:", &review.run_as_user);
+    if let Some(run_as_user) = &review.run_as_user {
+        add_detail_row(&identity, "Run as:", run_as_user);
+    }
     add_detail_row(&identity, "Requested by:", &review.requesting_user);
+    if let Some(prompt) = &review.prompt {
+        add_detail_row(&identity, "SSH prompt:", prompt);
+    }
+    if let Some(process) = &review.prompt_process {
+        add_detail_row(&identity, "Prompted by:", &format_origin(process));
+    }
     sections.append(&identity);
     add_details_section(&sections, review);
     scroll.set_child(Some(&sections));
@@ -95,7 +120,7 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
 
     outer.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let password_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let password_label = gtk::Label::new(Some("_Password"));
+    let password_label = gtk::Label::new(Some(secret_label));
     password_label.set_use_underline(true);
     password_label.set_xalign(0.0);
     let password = gtk::PasswordEntry::new();
@@ -159,6 +184,10 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
 
     window.present();
     password.grab_focus();
+}
+
+fn format_origin(origin: &askpass::Origin) -> String {
+    format!("PID {}: {:?}", origin.pid, origin.executable)
 }
 
 fn format_command(command: &[String]) -> String {
@@ -227,7 +256,7 @@ fn add_details_section(container: &gtk::Box, review: &Review) {
         review
             .origins
             .iter()
-            .map(|origin| format!("PID {}: {:?}", origin.pid, origin.executable))
+            .map(format_origin)
             .collect::<Vec<_>>()
             .join("\n")
     };

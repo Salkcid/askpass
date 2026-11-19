@@ -34,11 +34,19 @@ first. A request can contain at most 16 KiB of option and value text. All
 values must be UTF-8; callers must escape non-UTF-8 bytes without losing their
 original bytes for execution.
 
-The dialog opens with “Administrator access requested from:” and the working
+`--kind ssh` changes the request to an SSH prompt, such as a key passphrase.
+It drops `--run-as-user` and instead requires `--prompt`, the SSH program's own
+prompt text, and `--prompt-process PID:EXECUTABLE`, the process that receives
+the secret. `--kind` defaults to `sudo`, so v0.1 requests are unchanged.
+
+For sudo, the dialog opens with “Administrator access requested from:” and the working
 directory on the next line, followed by the command in a wrapping, selectable
 monospace block and then the caller's reason. The target user and requesting
 user stay visible; expand Request details to inspect the UID and request origin.
 The password field has a persistent label and a native Caps Lock indicator.
+SSH requests use “SSH authentication requested”, omit Run as, show the SSH
+prompt and the prompting process beside Requested by, and label the field
+Passphrase.
 
 The dialog shows claims supplied by its caller. It cannot verify the claimed
 identity, command, origin, or safety. It does not authenticate the password.

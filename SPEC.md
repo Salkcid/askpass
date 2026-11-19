@@ -26,7 +26,22 @@ askpass --review
   --requesting-user NAME --requesting-uid UID
   --run-as-user NAME
   [--origin PID:EXECUTABLE ...]
+
+askpass --review --kind ssh
+  --reason TEXT
+  --command-arg ARG [--command-arg ARG ...]
+  --working-directory PATH
+  --requesting-user NAME --requesting-uid UID
+  --prompt TEXT --prompt-process PID:EXECUTABLE
+  [--origin PID:EXECUTABLE ...]
 ```
+
+- `--kind` is optional and defaults to `sudo`, so v0.1 requests keep their
+  meaning. `--kind sudo` requires `--run-as-user` and rejects `--prompt` and
+  `--prompt-process`. `--kind ssh` rejects `--run-as-user` (the command runs as
+  the requesting user) and requires a nonempty `--prompt`, the authenticating
+  program's own prompt text, and `--prompt-process`, the PID and executable of
+  the process that will receive the secret. Any other kind is rejected.
 
 - Require a nonempty reason, at least one command argument, a working directory,
   requesting user and UID, and target user. `--origin` is repeatable, ordered
@@ -57,9 +72,10 @@ The structured `--review` mode is required for the `approve` integration.
 - Open one compact, resizable normal Wayland toplevel window with a stable
   application ID so niri can match it in a window rule. Test a floating window
   before considering layer shell.
-- Title the window `Administrator access requested`. Show the fields in a
-  readable hierarchy:
-  1. An in-content heading `Administrator access requested from:` followed by
+- Title the window `Administrator access requested` for `sudo` and
+  `SSH authentication requested` for `ssh`. Show the fields in a readable
+  hierarchy:
+  1. An in-content heading repeating the title followed by `from:`, then
      the selectable working directory on the next line.
   2. A selectable monospace command block that wraps without truncation.
      Display the supplied command without adding a `sudo` prefix.
@@ -67,7 +83,8 @@ The structured `--review` mode is required for the `approve` integration.
      backslashes, and control characters within arguments, and display empty
      arguments as `\0`.
   3. The caller-provided reason, without a separate label.
-  4. Always-visible `Run as` and `Requested by` rows.
+  4. Always-visible identity rows: `Run as` (sudo only), `Requested by`, and,
+     for ssh, `SSH prompt` and `Prompted by` (PID and executable).
   5. A collapsed `Request details` expander with the requesting UID
      and request origin with ordered PID/executable entries
      or `Unavailable`. Explain that details are supplied by the caller.
@@ -79,7 +96,8 @@ The structured `--review` mode is required for the `approve` integration.
   scrolls for long requests. Keep the password field and actions visible. Never
   silently truncate the command, reason, or required facts. Make content
   selectable for inspection.
-- Use `GtkPasswordEntry` with a persistent mnemonic label and its native Caps
+- Use `GtkPasswordEntry` with a persistent mnemonic label (`Password` for sudo,
+  `Passphrase` for ssh) and its native Caps
   Lock indicator, focused when the window opens. Provide Cancel and
   Authorize buttons. Enter submits only when the field is nonempty; Escape and
   window close cancel. The final button press means submit this password to the
@@ -135,6 +153,10 @@ the structured command-line interface described above.
    itself with the resolved `askpass` executable. Password output flows directly
    to sudo's askpass pipe without the adapter inspecting, modifying, storing,
    or logging it. Cancellation and failure must propagate as nonzero exits.
+
+`approve --ssh` uses the same adapter through `SSH_ASKPASS`. There the
+review carries `--kind ssh`, and the adapter adds ssh's prompt argument as
+`--prompt` and its parent process as `--prompt-process` on each call.
 
 The payload and displayed fields are information from `approve`, not proof of
 what sudo will ultimately execute. Keep the same argument array for `approve`'s

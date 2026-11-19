@@ -61,7 +61,8 @@ impl Drop for PasswordPipe {
     }
 }
 
-fn request(long: bool) -> Vec<OsString> {
+fn request(scenario: &str) -> Vec<OsString> {
+    let long = scenario.starts_with("layout") && scenario != "layout-ssh";
     let reason = if long {
         "<b>literal</b>\nRequested by: _é<&%\n".repeat(150)
     } else {
@@ -94,6 +95,21 @@ fn request(long: bool) -> Vec<OsString> {
     .into_iter()
     .map(OsString::from)
     .collect();
+    if scenario == "layout-ssh" {
+        args.truncate(args.len() - 2);
+        args.extend(
+            [
+                "--kind",
+                "ssh",
+                "--prompt",
+                "Enter passphrase for key '/home/alice/.ssh/<b>_id'%&: ",
+                "--prompt-process",
+                "77:/nix/store/x-openssh/bin/ssh",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        );
+    }
     if long {
         args.extend(
             ["--origin", "42:/bin/a:b", "--origin", "1:/sbin/init"]
@@ -131,10 +147,8 @@ fn button(widgets: &[gtk::Widget], text: &str) -> gtk::Button {
 }
 
 fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review) {
-    assert_eq!(
-        window.title().as_deref(),
-        Some("Administrator access requested")
-    );
+    let (title, heading, secret_label) = wording(review.kind);
+    assert_eq!(window.title().as_deref(), Some(title));
     assert!(window.is_resizable());
     assert_eq!(
         window.application().unwrap().application_id().as_deref(),
@@ -147,13 +161,31 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
         .iter()
         .filter_map(|widget| widget.clone().downcast::<gtk::Label>().ok())
         .collect();
-    for text in [
-        &review.reason,
-        &review.working_directory,
-        &review.requesting_user,
-        &review.run_as_user,
-        &format_command(&review.command),
+    assert!(labels.iter().any(|label| label.text() == heading));
+    for (row, present) in [
+        ("Run as:", review.run_as_user.is_some()),
+        ("SSH prompt:", review.prompt.is_some()),
+        ("Prompted by:", review.prompt_process.is_some()),
     ] {
+        assert_eq!(
+            labels.iter().any(|label| label.text() == row),
+            present,
+            "{row}"
+        );
+    }
+    let prompt_process = review.prompt_process.as_ref().map(format_origin);
+    for text in [
+        Some(&review.reason),
+        Some(&review.working_directory),
+        Some(&review.requesting_user),
+        review.run_as_user.as_ref(),
+        review.prompt.as_ref(),
+        prompt_process.as_ref(),
+        Some(&format_command(&review.command)),
+    ]
+    .into_iter()
+    .flatten()
+    {
         let label = labels
             .iter()
             .find(|label| label.text().as_str() == text)
@@ -194,7 +226,7 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
     assert!(focus == password || focus.is_ancestor(&password));
     let mnemonic = labels
         .iter()
-        .find(|label| label.label() == "_Password")
+        .find(|label| label.label() == secret_label)
         .unwrap();
     assert_eq!(mnemonic.mnemonic_widget(), Some(password.clone().upcast()));
     let scroll = widgets
@@ -225,7 +257,7 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
 }
 
 fn run_scenario(scenario: &str) {
-    let args = request(scenario.starts_with("layout"));
+    let args = request(scenario);
     let review = parse_review(args.clone()).unwrap();
     let mut pipe = PasswordPipe::new();
     // SAFETY: stdout is now a valid pipe descriptor.
@@ -282,7 +314,7 @@ fn run_scenario(scenario: &str) {
                 authorize.emit_clicked();
             }
             "broken-pipe" => authorize.emit_clicked(),
-            "cancel" | "empty" | "layout" | "layout-scaled" => {
+            "cancel" | "empty" | "layout" | "layout-scaled" | "layout-ssh" => {
                 button(&widgets, "Cancel").emit_clicked()
             }
             "escape" => {
@@ -382,6 +414,7 @@ fn dialog_contracts() {
         "broken-pipe",
         "layout",
         "layout-scaled",
+        "layout-ssh",
     ] {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", TEST_NAME, "--nocapture"])

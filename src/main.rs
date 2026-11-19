@@ -1,4 +1,4 @@
-use askpass::{parse_review, validate_stdout, write_password, Kind, Review};
+use askpass::{Kind, Review, parse_review, validate_stdout, write_password};
 use gtk::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;

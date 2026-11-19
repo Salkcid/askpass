@@ -513,9 +513,11 @@ mod tests {
             assert_eq!(parse_review(args).unwrap_err(), format!("missing {name}"));
             let mut args = valid();
             args.extend([option, "1:/bin/ssh"].into_iter().map(OsString::from));
-            assert!(parse_review(args)
-                .unwrap_err()
-                .contains("require --kind ssh"));
+            assert!(
+                parse_review(args)
+                    .unwrap_err()
+                    .contains("require --kind ssh")
+            );
             let mut args = valid_ssh();
             args.extend([option, "1:/bin/ssh"].into_iter().map(OsString::from));
             assert_eq!(
@@ -618,17 +620,21 @@ mod tests {
                 .take(MAX_DISPLAY_BYTES / "--command-arg".len() + 1)
                 .flatten(),
         );
-        assert!(parse_review(many_empty_args)
-            .unwrap_err()
-            .contains("16 KiB"));
+        assert!(
+            parse_review(many_empty_args)
+                .unwrap_err()
+                .contains("16 KiB")
+        );
         let mut origin = valid();
         origin.extend(["--origin", "0:/bin/sh"].into_iter().map(OsString::from));
         assert!(parse_review(origin).is_err());
         let mut unsupported = valid();
         unsupported.extend(["--other", "x"].into_iter().map(OsString::from));
-        assert!(parse_review(unsupported)
-            .unwrap_err()
-            .contains("unsupported"));
+        assert!(
+            parse_review(unsupported)
+                .unwrap_err()
+                .contains("unsupported")
+        );
     }
 
     #[test]

@@ -128,12 +128,11 @@ fn descendants(widget: &gtk::Widget) -> Vec<gtk::Widget> {
         child = widget.next_sibling();
     }
     // GTK can unparent collapsed expander contents from its widget hierarchy.
-    if let Some(expander) = widget.downcast_ref::<gtk::Expander>() {
-        if let Some(child) = expander.child() {
-            if !result.contains(&child) {
-                result.extend(descendants(&child));
-            }
-        }
+    if let Some(expander) = widget.downcast_ref::<gtk::Expander>()
+        && let Some(child) = expander.child()
+        && !result.contains(&child)
+    {
+        result.extend(descendants(&child));
     }
     result
 }
@@ -154,9 +153,11 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
         window.application().unwrap().application_id().as_deref(),
         Some("org.askpass.Review")
     );
-    assert!(gtk::Settings::default()
-        .unwrap()
-        .is_gtk_application_prefer_dark_theme());
+    assert!(
+        gtk::Settings::default()
+            .unwrap()
+            .is_gtk_application_prefer_dark_theme()
+    );
     let labels: Vec<gtk::Label> = widgets
         .iter()
         .filter_map(|widget| widget.clone().downcast::<gtk::Label>().ok())
@@ -197,19 +198,23 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
         assert_eq!(label.ellipsize(), gtk::pango::EllipsizeMode::None);
     }
     let command = format_command(&review.command);
-    assert!(labels
-        .iter()
-        .find(|label| label.text().as_str() == command)
-        .unwrap()
-        .has_css_class("monospace"));
+    assert!(
+        labels
+            .iter()
+            .find(|label| label.text().as_str() == command)
+            .unwrap()
+            .has_css_class("monospace")
+    );
     let expander = widgets
         .iter()
         .find_map(|widget| widget.clone().downcast::<gtk::Expander>().ok())
         .unwrap();
     assert!(!expander.is_expanded());
-    assert!(labels
-        .iter()
-        .any(|label| label.text() == "Request details are supplied by the caller."));
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.text() == "Request details are supplied by the caller.")
+    );
     let origins = if review.origins.is_empty() {
         "Unavailable"
     } else {

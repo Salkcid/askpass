@@ -12,29 +12,61 @@
   outputs = { nixpkgs, rust-overlay, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
-    in
-    {
-      devShells = nixpkgs.lib.genAttrs systems (system:
+      forSystems = f: nixpkgs.lib.genAttrs systems (system:
         let
           pkgs = import nixpkgs {
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
           };
-          rust = pkgs.rust-bin.stable.latest.default.override {
-            extensions = [ "rust-src" "rust-analyzer" ];
-          };
+        in
+        f pkgs (pkgs.rust-bin.stable.latest.default.override {
+          extensions = [ "rust-src" "rust-analyzer" ];
+        }));
+    in
+    {
+      devShells = forSystems (pkgs: rust: {
+        default = pkgs.mkShell {
+          nativeBuildInputs = [ rust pkgs.pkg-config pkgs.cargo-mutants ];
+          buildInputs = [ pkgs.gtk4 ];
+          # Use the committed hooks; .githooks/pre-commit runs lint and mutants.
+          shellHook = ''
+            git config core.hooksPath .githooks
+          '';
+        };
+      });
+
+      # `nix flake check` enforces formatting, the [lints] table in Cargo.toml,
+      # and that every viable mutant is caught by the test suite. The GTK suite
+      # needs a Wayland display, so it stays ignored here as in `cargo test`.
+      # Dependencies are vendored from Cargo.lock so cargo runs offline.
+      checks = forSystems (pkgs: rust:
+        let
+          vendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+          check = name: extraInputs: script: pkgs.runCommand "askpass-${name}" {
+            nativeBuildInputs = [ rust pkgs.pkg-config ] ++ extraInputs;
+            buildInputs = [ pkgs.gtk4 ];
+          } ''
+            cp -r ${./.} src && chmod -R u+w src && cd src
+            export CARGO_HOME=$TMPDIR/cargo
+            mkdir -p $CARGO_HOME
+            cat > $CARGO_HOME/config.toml <<CONFIG
+            [source.crates-io]
+            replace-with = "vendored-sources"
+            [source.vendored-sources]
+            directory = "${vendor}"
+            CONFIG
+            ${script}
+            touch $out
+          '';
         in
         {
-          default = pkgs.mkShell {
-            nativeBuildInputs = [
-              rust
-              pkgs.pkg-config
-            ];
-
-            buildInputs = with pkgs; [
-              gtk4
-            ];
-          };
+          lint = check "lint" [ ] ''
+            cargo fmt --check
+            cargo clippy --offline --all-targets --all-features -- -D warnings
+          '';
+          mutants = check "mutants" [ pkgs.cargo-mutants ] ''
+            cargo mutants --no-shuffle --jobs 4
+          '';
         });
     };
 }

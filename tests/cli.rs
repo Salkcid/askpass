@@ -1,3 +1,9 @@
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "tests fail loudly on unexpected values"
+)]
+
 use std::ffi::OsString;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -123,13 +129,13 @@ fn non_pipe_stdout_is_rejected_before_display_initialization() {
     let bytes = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_failure(&output, "stdout must be a pipe");
-    assert!(bytes.is_empty());
+    assert_eq!(bytes, [] as [u8; 0]);
 }
 
 #[test]
 fn unavailable_wayland_fails_with_empty_stdout_even_with_x11_requested() {
     let output = finish(command().args(valid()));
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
     assert!(String::from_utf8_lossy(&output.stderr).contains("a Wayland display is required"));
 }

@@ -1,6 +1,7 @@
 use askpass::{Kind, Review, parse_review, validate_stdout, write_password};
 use gtk::prelude::*;
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 fn main() -> std::process::ExitCode {
@@ -48,7 +49,7 @@ fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> std::process::Exit
 }
 
 /// Window title, in-content heading, and secret field label for each kind.
-fn wording(kind: Kind) -> (&'static str, &'static str, &'static str) {
+const fn wording(kind: Kind) -> (&'static str, &'static str, &'static str) {
     match kind {
         Kind::Sudo => (
             "Administrator access requested",
@@ -77,46 +78,7 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
     outer.set_margin_start(24);
     outer.set_margin_end(24);
 
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_vexpand(true);
-    scroll.set_hexpand(true);
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_max_content_height(420);
-    scroll.set_propagate_natural_height(true);
-    let sections = gtk::Box::new(gtk::Orientation::Vertical, 20);
-
-    let origin = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let heading = text_label(heading_text);
-    let heading_style = gtk::pango::AttrList::new();
-    heading_style.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
-    heading_style.insert(gtk::pango::AttrFloat::new_scale(1.3));
-    heading.set_attributes(Some(&heading_style));
-    origin.append(&heading);
-    let path = text_label(&review.working_directory);
-    path.set_selectable(true);
-    origin.append(&path);
-    sections.append(&origin);
-
-    add_command_section(&sections, &format_command(&review.command));
-    let reason = text_label(&review.reason);
-    reason.set_selectable(true);
-    sections.append(&reason);
-
-    let identity = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    if let Some(run_as_user) = &review.run_as_user {
-        add_detail_row(&identity, "Run as:", run_as_user);
-    }
-    add_detail_row(&identity, "Requested by:", &review.requesting_user);
-    if let Some(prompt) = &review.prompt {
-        add_detail_row(&identity, "SSH prompt:", prompt);
-    }
-    if let Some(process) = &review.prompt_process {
-        add_detail_row(&identity, "Prompted by:", &format_origin(process));
-    }
-    sections.append(&identity);
-    add_details_section(&sections, review);
-    scroll.set_child(Some(&sections));
-    outer.append(&scroll);
+    outer.append(&review_details(review, heading_text));
 
     outer.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let password_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -186,6 +148,51 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
     password.grab_focus();
 }
 
+/// The scrollable review content: origin, command, reason, identity, and
+/// execution details.
+fn review_details(review: &Review, heading: &str) -> gtk::ScrolledWindow {
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_vexpand(true);
+    scroll.set_hexpand(true);
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_max_content_height(420);
+    scroll.set_propagate_natural_height(true);
+    let sections = gtk::Box::new(gtk::Orientation::Vertical, 20);
+
+    let origin = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let heading = text_label(heading);
+    let heading_style = gtk::pango::AttrList::new();
+    heading_style.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
+    heading_style.insert(gtk::pango::AttrFloat::new_scale(1.3));
+    heading.set_attributes(Some(&heading_style));
+    origin.append(&heading);
+    let path = text_label(&review.working_directory);
+    path.set_selectable(true);
+    origin.append(&path);
+    sections.append(&origin);
+
+    add_command_section(&sections, &format_command(&review.command));
+    let reason = text_label(&review.reason);
+    reason.set_selectable(true);
+    sections.append(&reason);
+
+    let identity = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    if let Some(run_as_user) = &review.run_as_user {
+        add_detail_row(&identity, "Run as:", run_as_user);
+    }
+    add_detail_row(&identity, "Requested by:", &review.requesting_user);
+    if let Some(prompt) = &review.prompt {
+        add_detail_row(&identity, "SSH prompt:", prompt);
+    }
+    if let Some(process) = &review.prompt_process {
+        add_detail_row(&identity, "Prompted by:", &format_origin(process));
+    }
+    sections.append(&identity);
+    add_details_section(&sections, review);
+    scroll.set_child(Some(&sections));
+    scroll
+}
+
 fn format_origin(origin: &askpass::Origin) -> String {
     format!("PID {}: {:?}", origin.pid, origin.executable)
 }
@@ -208,7 +215,7 @@ fn format_command(command: &[String]) -> String {
                 '\n' => display.push_str("\\n"),
                 '\r' => display.push_str("\\r"),
                 character if character.is_whitespace() || character.is_control() => {
-                    display.push_str(&format!("\\u{{{:x}}}", character as u32));
+                    let _ = write!(display, "\\u{{{:x}}}", u32::from(character));
                 }
                 character => display.push(character),
             }
@@ -307,7 +314,7 @@ mod tests {
 
     #[test]
     fn command_preserves_unusual_argument_boundaries() {
-        let command = ["a b".into(), "".into(), "a\\b".into(), "a\nb".into()];
+        let command = ["a b".into(), String::new(), "a\\b".into(), "a\nb".into()];
         assert_eq!(format_command(&command), "a\\ b \\0 a\\\\b a\\nb");
     }
 
@@ -322,10 +329,22 @@ mod tests {
 
     #[test]
     fn command_keeps_literal_punctuation_and_distinguishes_empty_from_backslash_zero() {
-        let command = ["".into(), "\\0".into(), "'\"<&_%é".into(), "--flag".into()];
+        let command = [
+            String::new(),
+            "\\0".into(),
+            "'\"<&_%é".into(),
+            "--flag".into(),
+        ];
         assert_eq!(format_command(&command), "\\0 \\\\0 '\"<&_%é --flag");
     }
 }
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "tests redirect stdout through raw pipes and fail loudly on unexpected values"
+)]
 mod gtk_tests;

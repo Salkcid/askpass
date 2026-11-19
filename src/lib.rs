@@ -12,6 +12,10 @@ pub fn validate_stdout() -> io::Result<()> {
     pipe_atomic_limit(libc::STDOUT_FILENO).map(|_| ())
 }
 
+#[expect(
+    unsafe_code,
+    reason = "fstat and fpathconf have no safe std equivalent"
+)]
 fn pipe_atomic_limit(fd: RawFd) -> io::Result<usize> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: stat points to writable storage, and fd is checked by fstat.
@@ -29,15 +33,21 @@ fn pipe_atomic_limit(fd: RawFd) -> io::Result<usize> {
 
     // SAFETY: fd is a valid pipe descriptor after fstat.
     let pipe_buf = unsafe { libc::fpathconf(fd, libc::_PC_PIPE_BUF) };
-    if pipe_buf <= 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "pipe atomic write limit is unavailable",
-        ));
-    }
-    Ok(pipe_buf as usize)
+    usize::try_from(pipe_buf)
+        .ok()
+        .filter(|&limit| limit > 0)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "pipe atomic write limit is unavailable",
+            )
+        })
 }
 
+#[expect(
+    unsafe_code,
+    reason = "writev has no safe std equivalent for an atomic write"
+)]
 fn write_password_to_fd(fd: RawFd, password: &str) -> io::Result<()> {
     let pipe_buf = pipe_atomic_limit(fd)?;
     let length = password
@@ -53,28 +63,26 @@ fn write_password_to_fd(fd: RawFd, password: &str) -> io::Result<()> {
 
     let bytes = password.as_bytes();
     let newline = b"\n";
-    let parts = [
+    let parts: [libc::iovec; 2] = [
         libc::iovec {
-            iov_base: bytes.as_ptr() as *mut libc::c_void,
+            iov_base: bytes.as_ptr().cast_mut().cast(),
             iov_len: bytes.len(),
         },
         libc::iovec {
-            iov_base: newline.as_ptr() as *mut libc::c_void,
+            iov_base: newline.as_ptr().cast_mut().cast(),
             iov_len: newline.len(),
         },
     ];
     // SAFETY: both buffers remain alive for the call, and writev only reads them.
-    let written = unsafe { libc::writev(fd, parts.as_ptr(), parts.len() as libc::c_int) };
-    if written < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if written as usize != length {
-        return Err(io::Error::new(
+    let written = unsafe { libc::writev(fd, parts.as_ptr(), 2) };
+    match usize::try_from(written) {
+        Err(_) => Err(io::Error::last_os_error()),
+        Ok(written) if written != length => Err(io::Error::new(
             io::ErrorKind::WriteZero,
             "incomplete password write",
-        ));
+        )),
+        Ok(_) => Ok(()),
     }
-    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +177,7 @@ pub fn parse_review(args: impl IntoIterator<Item = OsString>) -> Result<Review, 
     if reason.trim().is_empty() {
         return Err("reason must not be empty".into());
     }
-    if command.is_empty() || command[0].is_empty() {
+    if command.first().is_none_or(String::is_empty) {
         return Err("command must include a nonempty executable".into());
     }
     let working_directory = required_nonempty(working_directory, "working directory")?;
@@ -257,6 +265,13 @@ fn required_nonempty(value: Option<String>, name: &str) -> Result<String, String
 }
 
 #[cfg(test)]
+#[expect(
+    unsafe_code,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "tests create raw pipes and fail loudly on unexpected values"
+)]
 mod tests {
     use super::*;
     use std::io::Read;
@@ -341,7 +356,7 @@ mod tests {
                 ],
             }
         );
-        assert!(parse_review(valid()).unwrap().origins.is_empty());
+        assert_eq!(parse_review(valid()).unwrap().origins, [] as [Origin; 0]);
     }
 
     #[test]
@@ -642,8 +657,9 @@ mod tests {
         let mut fds = [0; 2];
         // SAFETY: fds has space for the two descriptors created by pipe.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // SAFETY: pipe returned two owned descriptors.
+        // SAFETY: pipe returned two owned descriptors; each is owned exactly once.
         let mut reader = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        // SAFETY: as above, for the write end.
         let writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
         write_password_to_fd(writer.as_raw_fd(), "sëcret").unwrap();
         drop(writer);
@@ -657,26 +673,34 @@ mod tests {
         let mut fds = [0; 2];
         // SAFETY: fds has space for the two descriptors created by pipe.
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // SAFETY: pipe returned two owned descriptors.
+        // SAFETY: pipe returned two owned descriptors; each is owned exactly once.
         let mut reader = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        // SAFETY: as above, for the write end.
         let writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
         // SAFETY: writer is a valid pipe descriptor.
         let pipe_buf = unsafe { libc::fpathconf(writer.as_raw_fd(), libc::_PC_PIPE_BUF) };
         assert!(pipe_buf > 0);
-        assert!(write_password_to_fd(writer.as_raw_fd(), &"x".repeat(pipe_buf as usize)).is_err());
+        assert!(
+            write_password_to_fd(
+                writer.as_raw_fd(),
+                &"x".repeat(usize::try_from(pipe_buf).unwrap())
+            )
+            .is_err()
+        );
         drop(writer);
         let mut output = Vec::new();
         reader.read_to_end(&mut output).unwrap();
-        assert!(output.is_empty());
+        assert_eq!(output, [] as [u8; 0]);
     }
 
     fn pipe() -> (std::fs::File, std::fs::File) {
         let mut fds = [-1; 2];
-        // SAFETY: fds has room for both descriptors; each is owned exactly once.
         assert_eq!(
+            // SAFETY: fds has room for both descriptors.
             unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) },
             0
         );
+        // SAFETY: pipe2 returned two owned descriptors; each is owned exactly once.
         unsafe {
             (
                 std::fs::File::from_raw_fd(fds[0]),
@@ -707,7 +731,7 @@ mod tests {
             drop(writer);
             let mut output = Vec::new();
             reader.read_to_end(&mut output).unwrap();
-            assert!(output.is_empty());
+            assert_eq!(output, [] as [u8; 0]);
         }
     }
 

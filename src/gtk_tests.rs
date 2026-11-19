@@ -28,8 +28,8 @@ impl PasswordPipe {
                 OwnedFd::from_raw_fd(saved),
             )
         };
-        // SAFETY: both descriptors are valid; this occurs only in an isolated child.
         assert_eq!(
+            // SAFETY: both descriptors are valid; this occurs only in an isolated child.
             unsafe { libc::dup2(writer.as_raw_fd(), libc::STDOUT_FILENO) },
             libc::STDOUT_FILENO
         );
@@ -40,8 +40,8 @@ impl PasswordPipe {
     }
 
     fn restore(&self) {
-        // SAFETY: saved_stdout remains owned and valid throughout this guard's life.
         assert_eq!(
+            // SAFETY: saved_stdout remains owned and valid throughout this guard's life.
             unsafe { libc::dup2(self.saved_stdout.as_raw_fd(), libc::STDOUT_FILENO) },
             libc::STDOUT_FILENO
         );
@@ -248,7 +248,10 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
     ] {
         let bounds = widget.compute_bounds(window).unwrap();
         assert!(bounds.width() > 0.0 && bounds.height() > 0.0);
-        assert!(bounds.y() >= 0.0 && bounds.y() + bounds.height() <= window.height() as f32 + 1.0);
+        assert!(
+            bounds.y() >= 0.0
+                && f64::from(bounds.y() + bounds.height()) <= f64::from(window.height()) + 1.0
+        );
     }
     if review.reason.len() > 1000 {
         let adjustment = scroll.vadjustment();
@@ -266,7 +269,8 @@ fn run_scenario(scenario: &str) {
     let review = parse_review(args.clone()).unwrap();
     let mut pipe = PasswordPipe::new();
     // SAFETY: stdout is now a valid pipe descriptor.
-    let limit = unsafe { libc::fpathconf(libc::STDOUT_FILENO, libc::_PC_PIPE_BUF) } as usize;
+    let limit = unsafe { libc::fpathconf(libc::STDOUT_FILENO, libc::_PC_PIPE_BUF) };
+    let limit = usize::try_from(limit).unwrap();
     assert!(limit > 0);
     let scenario_for_driver = scenario.to_owned();
     let exercised = Rc::new(Cell::new(false));
@@ -312,15 +316,14 @@ fn run_scenario(scenario: &str) {
         assert!(!authorize.is_sensitive());
         password.set_text(PASSWORD);
         match scenario_for_driver.as_str() {
-            "authorize" => authorize.emit_clicked(),
+            "authorize" | "broken-pipe" => authorize.emit_clicked(),
             "enter" => password.emit_activate(),
             "oversized" => {
                 password.set_text(&"x".repeat(limit));
                 authorize.emit_clicked();
             }
-            "broken-pipe" => authorize.emit_clicked(),
             "cancel" | "empty" | "layout" | "layout-scaled" | "layout-ssh" => {
-                button(&widgets, "Cancel").emit_clicked()
+                button(&widgets, "Cancel").emit_clicked();
             }
             "escape" => {
                 let controllers = window.observe_controllers();

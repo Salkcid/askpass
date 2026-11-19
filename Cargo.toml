@@ -34,3 +34,5 @@ allow_attributes_without_reason = "warn"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 cargo_common_metadata = "allow"
+# gtk4 pulls in both syn 2 and syn 3 through its proc-macro crates.
+multiple_crate_versions = "allow"

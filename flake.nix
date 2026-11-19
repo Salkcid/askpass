@@ -1,5 +1,5 @@
 {
-  description = "Rust and GTK 4 development environment for askpass";
+  description = "askpass: GTK 4 password review dialog for Wayland";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";

@@ -6,9 +6,33 @@ when Authorize is pressed. Cancellation and errors produce no password output.
 Standard output must be a pipe. A password whose UTF-8 bytes plus newline exceed
 that pipe's atomic write limit is rejected without output.
 
-Build with `nix develop -c cargo build --release` or from a shell with Rust,
-GTK 4 development files, and `pkg-config` installed. The binary is
-`target/release/askpass`.
+## Supported build
+
+What's guaranteed to work is the flake's `packages.default` at a given commit,
+built from that commit's `flake.lock`: Rust 1.100.0 from rust-overlay, with
+GTK 4 from nixos-26.05. `nix flake check` builds and tests exactly that
+derivation, including the GTK suite against a headless Weston.
+
+```nix
+inputs.askpass.url = "github:Salkcid/askpass";
+# ...
+inputs.askpass.packages.${system}.default
+```
+
+The package is GApps-wrapped, so it runs as installed.
+
+Any other combination builds at your own discretion: overriding inputs (for
+example `inputs.askpass.inputs.nixpkgs.follows`), calling `package.nix` with your
+own `rustPlatform` or GTK, or building with plain cargo. `rust-version` in
+`Cargo.toml` marks the minimum compiler: cargo refuses an older one.
+
+## Build and use
+
+The development build is `nix develop -c cargo build --release`, which uses the
+same pinned toolchain; the binary is `target/release/askpass`. Install the
+supported build above rather than this binary. Building with cargo outside the
+dev shell, from a shell with Rust, GTK 4 development files, and `pkg-config`,
+is the unsupported case.
 
 To preview the dialog from the development shell:
 
@@ -74,7 +98,8 @@ nix develop -c cargo test --all-targets
 ```
 
 The GTK suite requires a reachable Wayland display and is ignored by the default
-test run. From a Wayland desktop session, run:
+test run. The package build and `nix flake check` run it against a headless
+Weston. From a Wayland desktop session, run:
 
 ```sh
 nix develop -c cargo test --bin askpass gtk_tests::dialog_contracts -- --ignored --exact --nocapture
@@ -106,8 +131,9 @@ nix develop -c scripts/with-headless-wayland cargo mutants
 ```
 
 The dev shell enables `.githooks/pre-commit`, which runs fmt, Clippy, and
-`cargo mutants --in-diff` on staged changes. `nix flake check` runs lint and the
-full mutation suite in the sandbox.
+`cargo mutants --in-diff` on staged changes. `nix flake check` builds the
+package with its tests and runs lint and the full mutation suite in the
+sandbox.
 
 ## License
 

@@ -2,6 +2,7 @@
 name = "askpass"
 version = "0.2.0"
 edition = "2024"
+rust-version = "1.100"
 description = "Wayland GTK 4 password review dialog"
 license = "MIT"
 

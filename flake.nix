@@ -9,7 +9,7 @@
     };
   };
 
-  outputs = { nixpkgs, rust-overlay, ... }:
+  outputs = { self, nixpkgs, rust-overlay, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forSystems = f: nixpkgs.lib.genAttrs systems (system:
@@ -19,11 +19,22 @@
             overlays = [ rust-overlay.overlays.default ];
           };
         in
-        f pkgs (pkgs.rust-bin.stable.latest.default.override {
+        # Keep in step with rust-version in Cargo.toml. To upgrade, bump both
+        # (and `nix flake update rust-overlay` if it lacks the new release).
+        f pkgs (pkgs.rust-bin.stable."1.100.0".default.override {
           extensions = [ "rust-src" "rust-analyzer" ];
         }));
     in
     {
+      # Built with the same toolchain as the dev shell and the checks, so the
+      # system gets exactly what was tested. Consumers should not make this
+      # input follow their nixpkgs: that swaps in their (possibly older) rustc.
+      packages = forSystems (pkgs: rust: {
+        default = pkgs.callPackage ./package.nix {
+          rustPlatform = pkgs.makeRustPlatform { cargo = rust; rustc = rust; };
+        };
+      });
+
       devShells = forSystems (pkgs: rust: {
         default = pkgs.mkShell {
           nativeBuildInputs = [ rust pkgs.pkg-config pkgs.cargo-mutants pkgs.weston ];
@@ -60,6 +71,9 @@
           '';
         in
         {
+          # The derivation consumers install, including its test run (with the
+          # GTK suite under headless Weston).
+          package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
           lint = check "lint" [ ] ''
             cargo fmt --check
             cargo clippy --offline --all-targets --all-features -- -D warnings

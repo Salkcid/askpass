@@ -1,0 +1,9 @@
+# The GTK suite is #[ignore]d for plain `cargo test` because it needs a Wayland
+# display; mutants must run it, so wrap runs in scripts/with-headless-wayland.
+additional_cargo_test_args = ["--", "--include-ignored"]
+
+exclude_re = [
+    # A pipe write of at most PIPE_BUF bytes is atomic, so writev cannot
+    # return a short count that a test could provoke.
+    "replace match guard written != length with false in write_password_to_fd",
+]

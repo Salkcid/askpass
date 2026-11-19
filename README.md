@@ -80,6 +80,9 @@ test run. From a Wayland desktop session, run:
 nix develop -c cargo test --bin askpass gtk_tests::dialog_contracts -- --ignored --exact --nocapture
 ```
 
+To run it without opening windows on the desktop, wrap the command in
+`scripts/with-headless-wayland`, which starts a private headless Weston.
+
 It opens and closes ten dialogs in isolated child processes using synthetic
 passwords. It checks Authorize and Enter, empty input, Cancel, Escape, window
 close, oversized passwords, broken output pipes, literal field contents, and
@@ -92,8 +95,19 @@ For formatting and lint checks:
 
 ```sh
 nix develop -c cargo fmt --check
-nix develop -c cargo clippy --all-targets -- -D warnings
+nix develop -c cargo clippy --all-targets --all-features -- -D warnings
 ```
+
+Mutation testing includes the GTK suite (see `.cargo/mutants.toml`), so run it
+against a headless Weston:
+
+```sh
+nix develop -c scripts/with-headless-wayland cargo mutants
+```
+
+The dev shell enables `.githooks/pre-commit`, which runs fmt, Clippy, and
+`cargo mutants --in-diff` on staged changes. `nix flake check` runs lint and the
+full mutation suite in the sandbox.
 
 ## License
 

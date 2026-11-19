@@ -23,7 +23,8 @@ fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> std::process::Exit
     }
 
     gtk::gdk::set_allowed_backends("wayland");
-    if gtk::init().is_err() || gtk::gdk::Display::default().is_none() {
+    // gtk::init fails unless it opened the default display.
+    if gtk::init().is_err() {
         eprintln!("askpass: a Wayland display is required");
         return std::process::ExitCode::FAILURE;
     }
@@ -296,7 +297,27 @@ fn add_detail_row(container: &gtk::Box, title: &str, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::format_command;
+    use super::{Kind, format_command, wording};
+
+    #[test]
+    fn wording_matches_kind() {
+        assert_eq!(
+            wording(Kind::Sudo),
+            (
+                "Administrator access requested",
+                "Administrator access requested from:",
+                "_Password",
+            )
+        );
+        assert_eq!(
+            wording(Kind::Ssh),
+            (
+                "SSH authentication requested",
+                "SSH authentication requested from:",
+                "_Passphrase",
+            )
+        );
+    }
 
     #[test]
     fn command_is_one_line_without_added_quotes() {

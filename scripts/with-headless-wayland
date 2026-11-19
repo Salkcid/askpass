@@ -1,0 +1,33 @@
+#!/bin/sh
+# Run a command against a private headless Weston, so GTK tests have a Wayland
+# display without opening windows on the desktop.
+set -eu
+
+# Wayland socket paths are limited to 108 bytes, so keep the runtime dir short.
+runtime=$(mktemp -d /tmp/askpass-wayland.XXXXXX)
+weston_pid=
+cleanup() {
+    if [ -n "$weston_pid" ]; then kill "$weston_pid" 2>/dev/null || true; fi
+    rm -rf "$runtime"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+export XDG_RUNTIME_DIR="$runtime"
+weston --backend=headless --socket=wayland-0 --no-config >"$runtime/weston.log" 2>&1 &
+weston_pid=$!
+
+tries=0
+until [ -S "$runtime/wayland-0" ]; do
+    if ! kill -0 "$weston_pid" 2>/dev/null || [ "$tries" -ge 100 ]; then
+        cat "$runtime/weston.log" >&2
+        echo "with-headless-wayland: weston did not start" >&2
+        exit 1
+    fi
+    tries=$((tries + 1))
+    sleep 0.1
+done
+
+export WAYLAND_DISPLAY=wayland-0
+unset DISPLAY
+"$@"

@@ -26,7 +26,7 @@
     {
       devShells = forSystems (pkgs: rust: {
         default = pkgs.mkShell {
-          nativeBuildInputs = [ rust pkgs.pkg-config pkgs.cargo-mutants ];
+          nativeBuildInputs = [ rust pkgs.pkg-config pkgs.cargo-mutants pkgs.weston ];
           buildInputs = [ pkgs.gtk4 ];
           # Use the committed hooks; .githooks/pre-commit runs lint and mutants.
           shellHook = ''
@@ -36,8 +36,8 @@
       });
 
       # `nix flake check` enforces formatting, the [lints] table in Cargo.toml,
-      # and that every viable mutant is caught by the test suite. The GTK suite
-      # needs a Wayland display, so it stays ignored here as in `cargo test`.
+      # and that every viable mutant is caught by the test suite, including the
+      # GTK suite, which runs against a headless Weston.
       # Dependencies are vendored from Cargo.lock so cargo runs offline.
       checks = forSystems (pkgs: rust:
         let
@@ -64,8 +64,10 @@
             cargo fmt --check
             cargo clippy --offline --all-targets --all-features -- -D warnings
           '';
-          mutants = check "mutants" [ pkgs.cargo-mutants ] ''
-            cargo mutants --no-shuffle --jobs 4
+          mutants = check "mutants" [ pkgs.cargo-mutants pkgs.weston ] ''
+            export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}
+            export HOME=$TMPDIR
+            sh scripts/with-headless-wayland cargo mutants --no-shuffle --jobs 4
           '';
         });
     };

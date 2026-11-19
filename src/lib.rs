@@ -33,15 +33,14 @@ fn pipe_atomic_limit(fd: RawFd) -> io::Result<usize> {
 
     // SAFETY: fd is a valid pipe descriptor after fstat.
     let pipe_buf = unsafe { libc::fpathconf(fd, libc::_PC_PIPE_BUF) };
-    usize::try_from(pipe_buf)
-        .ok()
-        .filter(|&limit| limit > 0)
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                "pipe atomic write limit is unavailable",
-            )
-        })
+    // fpathconf reports failure as -1. POSIX guarantees at least 512 otherwise,
+    // and a zero limit would still reject every password write below.
+    usize::try_from(pipe_buf).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "pipe atomic write limit is unavailable",
+        )
+    })
 }
 
 #[expect(

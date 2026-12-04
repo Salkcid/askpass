@@ -10,7 +10,7 @@ that pipe's atomic write limit is rejected without output.
 
 What's guaranteed to work is the flake's `packages.default` at a given commit,
 built from that commit's `flake.lock`: Rust 1.100.0 from rust-overlay, with
-GTK 4 from nixos-26.05. `nix flake check` builds and tests exactly that
+GTK 4 from nixos-26.11. `nix flake check` builds and tests exactly that
 derivation, including the GTK suite against a headless Weston.
 
 ```nix

@@ -7,7 +7,7 @@ description = "Wayland GTK 4 password review dialog"
 license = "MIT"
 
 [dependencies]
-gtk = { package = "gtk4", version = "0.10" }
+gtk = { package = "gtk4", version = "0.10", features = ["v4_20"] }
 libc = "0.2"
 
 [lints.rust]

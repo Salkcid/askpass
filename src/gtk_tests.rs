@@ -153,10 +153,11 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
         window.application().unwrap().application_id().as_deref(),
         Some("org.askpass.Review")
     );
-    assert!(
+    assert_eq!(
         gtk::Settings::default()
             .unwrap()
-            .is_gtk_application_prefer_dark_theme()
+            .gtk_interface_color_scheme(),
+        gtk::InterfaceColorScheme::Dark
     );
     let labels: Vec<gtk::Label> = widgets
         .iter()

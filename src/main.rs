@@ -29,7 +29,7 @@ fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> std::process::Exit
         return std::process::ExitCode::FAILURE;
     }
     if let Some(settings) = gtk::Settings::default() {
-        settings.set_gtk_application_prefer_dark_theme(true);
+        settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
         settings.set_gtk_label_select_on_focus(false);
     }
 

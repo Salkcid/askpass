@@ -18,27 +18,38 @@
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
           };
+          # Keep in step with rust-version in Cargo.toml. To upgrade, bump both
+          # (and `nix flake update rust-overlay` if it lacks the new release).
+          rustBin = pkgs.rust-bin.stable."1.100.0";
         in
-        # Keep in step with rust-version in Cargo.toml. To upgrade, bump both
-        # (and `nix flake update rust-overlay` if it lacks the new release).
-        f pkgs (pkgs.rust-bin.stable."1.100.0".default.override {
-          extensions = [ "rust-src" "rust-analyzer" ];
-        }));
+        f pkgs {
+          # One toolchain for the package, the checks and the dev shell. It
+          # leaves out rust-src: with the std sources in its sysroot, rustc
+          # writes their store paths into panic locations, and the binaries
+          # then keep this whole toolchain (~2 GiB) as a runtime dependency.
+          rust = rustBin.minimal.override { extensions = [ "clippy" "rustfmt" ]; };
+          # For the dev shell's rust-analyzer only.
+          inherit (rustBin) rust-analyzer rust-src;
+        });
     in
     {
       # Built with the same toolchain as the dev shell and the checks, so the
       # system gets exactly what was tested. Consumers should not make this
       # input follow their nixpkgs: that swaps in their (possibly older) rustc.
-      packages = forSystems (pkgs: rust: {
-        default = pkgs.callPackage ./package.nix {
+      packages = forSystems (pkgs: { rust, ... }: {
+        # disallowedReferences fails the build if the binaries would keep the
+        # toolchain at runtime again.
+        default = (pkgs.callPackage ./package.nix {
           rustPlatform = pkgs.makeRustPlatform { cargo = rust; rustc = rust; };
-        };
+        }).overrideAttrs { disallowedReferences = [ rust ]; };
       });
 
-      devShells = forSystems (pkgs: rust: {
+      devShells = forSystems (pkgs: { rust, rust-analyzer, rust-src }: {
         default = pkgs.mkShell {
-          nativeBuildInputs = [ rust pkgs.pkg-config pkgs.cargo-mutants pkgs.weston ];
+          nativeBuildInputs = [ rust rust-analyzer pkgs.pkg-config pkgs.cargo-mutants pkgs.weston ];
           buildInputs = [ pkgs.gtk4 ];
+          # rust-analyzer finds the std sources here, outside rustc's sysroot.
+          RUST_SRC_PATH = "${rust-src}/lib/rustlib/src/rust/library";
           # Use the committed hooks; .githooks/pre-commit runs lint and mutants.
           shellHook = ''
             git config core.hooksPath .githooks
@@ -50,7 +61,7 @@
       # and that every viable mutant is caught by the test suite, including the
       # GTK suite, which runs against a headless Weston.
       # Dependencies are vendored from Cargo.lock so cargo runs offline.
-      checks = forSystems (pkgs: rust:
+      checks = forSystems (pkgs: { rust, ... }:
         let
           vendor = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
           check = name: extraInputs: script: pkgs.runCommand "askpass-${name}" {

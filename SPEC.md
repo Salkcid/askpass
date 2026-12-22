@@ -105,6 +105,9 @@ The structured `--review` mode is required for the `approve` integration.
 - Respect system text scaling and use GTK's dark theme variant for the dialog,
   including its text, controls, and focus indicators. Any project CSS must
   preserve contrast and visible keyboard focus.
+- Color-code the kinds through the accent on the Authorize button, focus
+  indicators, and selected text: sudo keeps GTK's blue, ssh uses purple. Color
+  only supplements the title, heading, and field label, which name the kind.
 - The compositor controls final placement and focus. Document a niri
   `open-floating true` rule for the app ID if testing shows it is needed.
 

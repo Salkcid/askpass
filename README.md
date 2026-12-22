@@ -70,7 +70,8 @@ user stay visible; expand Request details to inspect the UID and request origin.
 The password field has a persistent label and a native Caps Lock indicator.
 SSH requests use “SSH authentication requested”, omit Run as, show the SSH
 prompt and the prompting process beside Requested by, and label the field
-Passphrase.
+Passphrase. The accent on the Authorize button, focus outlines, and selected
+text is GTK's blue for sudo and purple for SSH (`src/ssh.css`).
 
 The dialog shows claims supplied by its caller. It cannot verify the claimed
 identity, command, origin, or safety. It does not authenticate the password.
@@ -110,7 +111,8 @@ To run it without opening windows on the desktop, wrap the command in
 
 It opens and closes ten dialogs in isolated child processes using synthetic
 passwords. It checks Authorize and Enter, empty input, Cancel, Escape, window
-close, oversized passwords, broken output pipes, literal field contents, and
+close, oversized passwords, broken output pipes, literal field contents, the
+rendered Authorize button color for each kind, and
 scrolling with long requests at normal and increased text size. Password output
 is captured in private test pipes. Keyboard actions are exercised through GTK
 signals; compositor key routing, final focus, and placement still need a manual

@@ -32,6 +32,9 @@ fn run(args: impl IntoIterator<Item = std::ffi::OsString>) -> std::process::Exit
         settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
         settings.set_gtk_label_select_on_focus(false);
     }
+    if let Some(css) = accent_css(review.kind) {
+        install_css(css);
+    }
 
     let app = gtk::Application::new(
         Some("org.askpass.Review"),
@@ -63,6 +66,28 @@ const fn wording(kind: Kind) -> (&'static str, &'static str, &'static str) {
             "_Passphrase",
         ),
     }
+}
+
+/// Accent overrides for each kind. Sudo keeps the theme's own blue.
+const fn accent_css(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Sudo => None,
+        Kind::Ssh => Some(include_str!("ssh.css")),
+    }
+}
+
+/// Apply CSS to the whole process, which only ever shows one dialog.
+fn install_css(css: &str) {
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(css);
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
 }
 
 fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool>>) {

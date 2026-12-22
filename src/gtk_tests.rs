@@ -265,6 +265,34 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
     }
 }
 
+/// Average red, green, and blue of the enabled Authorize button, as rendered.
+fn authorize_color(window: &gtk::Window, authorize: &gtk::Button) -> [u64; 3] {
+    let snapshot = gtk::Snapshot::new();
+    let (width, height) = (authorize.width(), authorize.height());
+    gtk::WidgetPaintable::new(Some(authorize)).snapshot(
+        &snapshot,
+        f64::from(width),
+        f64::from(height),
+    );
+    let texture = window
+        .renderer()
+        .unwrap()
+        .render_texture(snapshot.to_node().unwrap(), None);
+    let stride = usize::try_from(texture.width()).unwrap() * 4;
+    let mut pixels = vec![0; stride * usize::try_from(texture.height()).unwrap()];
+    texture.download(&mut pixels, stride);
+    // The default download format is native-endian ARGB.
+    let mut sum = [0; 3];
+    for pixel in pixels.as_chunks::<4>().0 {
+        let [_, red, green, blue] = u32::from_ne_bytes(*pixel).to_be_bytes();
+        sum[0] += u64::from(red);
+        sum[1] += u64::from(green);
+        sum[2] += u64::from(blue);
+    }
+    let count = u64::try_from(pixels.len() / 4).unwrap();
+    sum.map(|channel| channel / count)
+}
+
 fn run_scenario(scenario: &str) {
     let args = request(scenario);
     let review = parse_review(args.clone()).unwrap();
@@ -277,6 +305,7 @@ fn run_scenario(scenario: &str) {
     let exercised = Rc::new(Cell::new(false));
     let exercised_for_driver = exercised.clone();
     let mut stage = 0;
+    let mut repaints = 0;
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut drive = move || {
         assert!(Instant::now() < deadline, "dialog did not become usable");
@@ -302,8 +331,10 @@ fn run_scenario(scenario: &str) {
             .find_map(|widget| widget.clone().downcast::<gtk::PasswordEntry>().ok())
             .unwrap();
         let authorize = button(&widgets, "Authorize");
-        assert_layout(&window, &widgets, &review);
-        assert!(!authorize.is_sensitive());
+        if repaints == 0 {
+            assert_layout(&window, &widgets, &review);
+            assert!(!authorize.is_sensitive());
+        }
         if scenario_for_driver == "empty" && stage == 0 {
             password.emit_activate();
             // Even a directly emitted click must be guarded against empty input.
@@ -311,11 +342,28 @@ fn run_scenario(scenario: &str) {
             stage = 1;
             return gtk::glib::ControlFlow::Continue;
         }
-        password.set_text(PASSWORD);
-        assert!(authorize.is_sensitive());
-        password.set_text("");
-        assert!(!authorize.is_sensitive());
-        password.set_text(PASSWORD);
+        if repaints == 0 {
+            password.set_text(PASSWORD);
+            assert!(authorize.is_sensitive());
+            password.set_text("");
+            assert!(!authorize.is_sensitive());
+            password.set_text(PASSWORD);
+        }
+        if matches!(scenario_for_driver.as_str(), "cancel" | "layout-ssh") {
+            // Let GTK restyle and repaint the button now that it is enabled.
+            if repaints < 10 {
+                repaints += 1;
+                return gtk::glib::ControlFlow::Continue;
+            }
+            let [red, green, blue] = authorize_color(&window, &authorize);
+            // Sudo keeps the theme's blue, where red is the weakest channel;
+            // SSH is purple, where green is.
+            let expected = match review.kind {
+                Kind::Sudo => red < green && green < blue,
+                Kind::Ssh => green < red && red < blue,
+            };
+            assert!(expected, "{:?}: {red} {green} {blue}", review.kind);
+        }
         match scenario_for_driver.as_str() {
             "authorize" | "broken-pipe" => authorize.emit_clicked(),
             "enter" => password.emit_activate(),

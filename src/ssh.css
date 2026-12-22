@@ -1,0 +1,29 @@
+/* Purple accents for SSH requests. GTK's default theme hard-codes its blue, so
+   this restates each rule that uses it on a widget in the dialog. Application
+   CSS beats every theme rule, hence :not(:disabled) and the explicit states. */
+entry:focus-within,
+label:focus:focus-visible,
+button:not(.suggested-action):focus:focus-visible,
+expander-widget:focus:focus-visible > box > title {
+    outline-color: rgba(145, 65, 172, 0.8);
+}
+
+label > selection:focus-within,
+entry > text > selection:focus-within {
+    background-color: rgba(145, 65, 172, 0.8);
+}
+
+button.suggested-action:not(:disabled) {
+    border-color: #3d1a49;
+    background-image: linear-gradient(to top, #843b9d 2px, #8a3ea4);
+}
+
+button.suggested-action:not(:disabled):hover {
+    border-color: #4c205b;
+    background-image: linear-gradient(to top, #75348b 20%, #78368f 90%);
+}
+
+button.suggested-action:not(:disabled):active {
+    border-color: #4c205b;
+    background-image: image(#602b72);
+}

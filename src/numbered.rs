@@ -113,7 +113,7 @@ impl NumberedLines {
 
     /// Room for the widest number and two spaces, in the label's own font.
     pub fn gutter_width(&self) -> i32 {
-        let gutter = " ".repeat(self.digits() + 2);
+        let gutter = format!("{}  ", "0".repeat(self.digits()));
         let layout = self.code().create_pango_layout(Some(&gutter));
         layout.pixel_size().0
     }

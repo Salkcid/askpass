@@ -14,7 +14,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 export XDG_RUNTIME_DIR="$runtime"
-weston --backend=headless --socket=wayland-0 --no-config >"$runtime/weston.log" 2>&1 &
+weston --backend=headless --width=1280 --height=1024 --socket=wayland-0 --no-config >"$runtime/weston.log" 2>&1 &
 weston_pid=$!
 
 tries=0

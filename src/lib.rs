@@ -1,3 +1,5 @@
+pub mod command;
+
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::RawFd;

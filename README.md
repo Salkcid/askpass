@@ -58,6 +58,12 @@ first. A request can contain at most 16 KiB of option and value text. All
 values must be UTF-8; callers must escape non-UTF-8 bytes without losing their
 original bytes for execution.
 
+In `--command-arg` values, askpass reads the notation `approve` writes: `\n` is
+a line break, `\"` a quote, and `\\` a backslash. `\t`, `\r`, `\u{...}`, and
+`\xNN` stay visible as escapes in yellow, as do unescaped tabs and control
+characters. Text that only looks like an escape has the normal color. A caller
+that passes raw arguments must double their backslashes.
+
 `--kind ssh` changes the request to an SSH prompt, such as a key passphrase.
 It drops `--run-as-user` and instead requires `--prompt`, the SSH program's own
 prompt text, and `--prompt-process PID:EXECUTABLE`, the process that receives
@@ -65,7 +71,9 @@ the secret. `--kind` defaults to `sudo`, so v0.1 requests are unchanged.
 
 For sudo, the dialog opens with “Administrator access requested from:” and the working
 directory on the next line, followed by the command in a wrapping, selectable
-monospace block and then the caller's reason. The target user and requesting
+monospace block and then the caller's reason. Arguments are quoted as in a
+shell. An argument with line breaks gets its own block with numbered lines, and
+the dialog opens larger. The target user and requesting
 user stay visible; expand Request details to inspect the UID and request origin.
 The password field has a persistent label and a native Caps Lock indicator.
 SSH requests use “SSH authentication requested”, omit Run as, show the SSH

@@ -1,7 +1,9 @@
+mod numbered;
+
+use askpass::command::{self, Segment, Styled};
 use askpass::{Kind, Review, parse_review, validate_stdout, write_password};
 use gtk::prelude::*;
 use std::cell::Cell;
-use std::fmt::Write as _;
 use std::rc::Rc;
 
 fn main() -> std::process::ExitCode {
@@ -92,10 +94,12 @@ fn install_css(css: &str) {
 
 fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool>>) {
     let (title, heading_text, secret_label) = wording(review.kind);
+    let segments = command::segments(&review.command);
+    let (width, max_review_height) = review_size(&segments);
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(title)
-        .default_width(560)
+        .default_width(width)
         .build();
 
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 20);
@@ -104,7 +108,9 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
     outer.set_margin_start(24);
     outer.set_margin_end(24);
 
-    outer.append(&review_details(review, heading_text));
+    let details = review_details(review, heading_text, &segments);
+    details.set_max_content_height(max_review_height);
+    outer.append(&details);
 
     outer.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let password_section = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -174,14 +180,26 @@ fn build_window(app: &gtk::Application, review: &Review, submitted: Rc<Cell<bool
     password.grab_focus();
 }
 
+/// Window width and maximum review height: compact, but with room for about 80
+/// columns when an argument has line breaks.
+fn review_size(segments: &[Segment]) -> (i32, i32) {
+    if segments
+        .iter()
+        .any(|segment| matches!(segment, Segment::Block { .. }))
+    {
+        (800, 500)
+    } else {
+        (560, 420)
+    }
+}
+
 /// The scrollable review content: origin, command, reason, identity, and
 /// execution details.
-fn review_details(review: &Review, heading: &str) -> gtk::ScrolledWindow {
+fn review_details(review: &Review, heading: &str, segments: &[Segment]) -> gtk::ScrolledWindow {
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_vexpand(true);
     scroll.set_hexpand(true);
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_max_content_height(420);
     scroll.set_propagate_natural_height(true);
     let sections = gtk::Box::new(gtk::Orientation::Vertical, 20);
 
@@ -198,7 +216,7 @@ fn review_details(review: &Review, heading: &str) -> gtk::ScrolledWindow {
     origin.append(&path);
     sections.append(&origin);
 
-    add_command_section(&sections, &format_command(&review.command));
+    add_command_section(&sections, segments);
     let reason = text_label(&review.reason);
     reason.set_selectable(true);
     sections.append(&reason);
@@ -224,53 +242,77 @@ fn format_origin(origin: &askpass::Origin) -> String {
     format!("PID {}: {:?}", origin.pid, origin.executable)
 }
 
-fn format_command(command: &[String]) -> String {
-    let mut display = String::new();
-    for (index, argument) in command.iter().enumerate() {
-        if index > 0 {
-            display.push(' ');
-        }
-        if argument.is_empty() {
-            display.push_str("\\0");
-            continue;
-        }
-        for character in argument.chars() {
-            match character {
-                '\\' => display.push_str("\\\\"),
-                ' ' => display.push_str("\\ "),
-                '\t' => display.push_str("\\t"),
-                '\n' => display.push_str("\\n"),
-                '\r' => display.push_str("\\r"),
-                character if character.is_whitespace() || character.is_control() => {
-                    let _ = write!(display, "\\u{{{:x}}}", u32::from(character));
-                }
-                character => display.push(character),
-            }
-        }
-    }
-    display
-}
-
 fn text_label(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
+    wrap_label(&label);
+    label
+}
+
+fn wrap_label(label: &gtk::Label) {
     label.set_wrap(true);
     label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     label.set_max_width_chars(60);
     label.set_xalign(0.0);
-    label
 }
 
-fn add_command_section(container: &gtk::Box, command: &str) {
+/// Color of escapes that stand for a character that cannot be shown.
+const ESCAPE_COLOR: &str = "#f5c211";
+
+fn add_command_section(container: &gtk::Box, segments: &[Segment]) {
     let frame = gtk::Frame::new(None);
-    let label = text_label(command);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    for segment in segments {
+        match segment {
+            Segment::Inline(styled) => {
+                let label = gtk::Label::new(None);
+                show_code(&label, styled);
+                content.append(&label);
+            }
+            Segment::Block { index, text } => {
+                let block = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                let caption = text_label(&block_caption(*index, text));
+                caption.add_css_class("dim-label");
+                block.append(&caption);
+                let border = gtk::Frame::new(None);
+                let lines = numbered::NumberedLines::new(|label| show_code(label, text));
+                lines.set_margin_top(8);
+                lines.set_margin_bottom(8);
+                lines.set_margin_start(8);
+                lines.set_margin_end(8);
+                border.set_child(Some(&lines));
+                block.append(&border);
+                content.append(&block);
+            }
+        }
+    }
+    frame.set_child(Some(&content));
+    container.append(&frame);
+}
+
+fn block_caption(index: usize, text: &Styled) -> String {
+    format!("Argument {index}, {} lines:", text.text.split('\n').count())
+}
+
+fn show_code(label: &gtk::Label, styled: &Styled) {
+    label.set_text(&styled.text);
+    wrap_label(label);
     label.add_css_class("monospace");
     label.set_selectable(true);
-    label.set_margin_top(12);
-    label.set_margin_bottom(12);
-    label.set_margin_start(12);
-    label.set_margin_end(12);
-    frame.set_child(Some(&label));
-    container.append(&frame);
+    let attributes = gtk::pango::AttrList::new();
+    if let Ok(color) = gtk::pango::Color::parse(ESCAPE_COLOR) {
+        for escape in &styled.escapes {
+            let mut attribute =
+                gtk::pango::AttrColor::new_foreground(color.red(), color.green(), color.blue());
+            attribute.set_start_index(u32::try_from(escape.start).unwrap_or(0));
+            attribute.set_end_index(u32::try_from(escape.end).unwrap_or(u32::MAX));
+            attributes.insert(attribute);
+        }
+    }
+    label.set_attributes(Some(&attributes));
 }
 
 fn add_details_section(container: &gtk::Box, review: &Review) {
@@ -323,7 +365,24 @@ fn add_detail_row(container: &gtk::Box, title: &str, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, format_command, wording};
+    use super::{Kind, Styled, block_caption, command, review_size, wording};
+
+    #[test]
+    fn only_arguments_with_line_breaks_enlarge_the_dialog() {
+        for (argument, expected) in [("a b", (560, 420)), ("a\nb", (800, 500))] {
+            let segments = command::segments(&["sh".into(), argument.into()]);
+            assert_eq!(review_size(&segments), expected);
+        }
+    }
+
+    #[test]
+    fn block_caption_counts_every_line() {
+        let text = Styled {
+            text: "a\n\nb\n".into(),
+            ..Styled::default()
+        };
+        assert_eq!(block_caption(2, &text), "Argument 2, 4 lines:");
+    }
 
     #[test]
     fn wording_matches_kind() {
@@ -343,46 +402,6 @@ mod tests {
                 "_Passphrase",
             )
         );
-    }
-
-    #[test]
-    fn command_is_one_line_without_added_quotes() {
-        let command = [
-            "nixos-rebuild".into(),
-            "switch".into(),
-            "--flake".into(),
-            "/home/qy1n/nixos#laptop".into(),
-        ];
-        assert_eq!(
-            format_command(&command),
-            "nixos-rebuild switch --flake /home/qy1n/nixos#laptop"
-        );
-    }
-
-    #[test]
-    fn command_preserves_unusual_argument_boundaries() {
-        let command = ["a b".into(), String::new(), "a\\b".into(), "a\nb".into()];
-        assert_eq!(format_command(&command), "a\\ b \\0 a\\\\b a\\nb");
-    }
-
-    #[test]
-    fn command_escapes_all_whitespace_and_control_characters() {
-        let command = ["\t\r\n\u{a0}\u{2003}\u{2028}\u{1b}\u{7f}".into()];
-        assert_eq!(
-            format_command(&command),
-            "\\t\\r\\n\\u{a0}\\u{2003}\\u{2028}\\u{1b}\\u{7f}"
-        );
-    }
-
-    #[test]
-    fn command_keeps_literal_punctuation_and_distinguishes_empty_from_backslash_zero() {
-        let command = [
-            String::new(),
-            "\\0".into(),
-            "'\"<&_%é".into(),
-            "--flag".into(),
-        ];
-        assert_eq!(format_command(&command), "\\0 \\\\0 '\"<&_%é --flag");
     }
 }
 

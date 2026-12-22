@@ -71,9 +71,9 @@ fn request(scenario: &str) -> Vec<OsString> {
         "<b>literal</b>\nRequested by: _é<&%".into()
     };
     let argument = if long {
-        "a b\\c\n<&%é".repeat(200)
+        "a b\\c\t\n<&%é".repeat(200)
     } else {
-        "a b\\c\n<&%é".into()
+        format!("a b\\c\t\n{}\n<&%é", "wrapped ".repeat(20))
     };
     let mut args: Vec<OsString> = [
         "--review",
@@ -85,6 +85,8 @@ fn request(scenario: &str) -> Vec<OsString> {
         &argument,
         "--command-arg",
         "",
+        "--command-arg",
+        "<b>\t_é",
         "--working-directory",
         "/tmp/<b>_é&%",
         "--requesting-user",
@@ -147,6 +149,127 @@ fn button(widgets: &[gtk::Widget], text: &str) -> gtk::Button {
         .unwrap()
 }
 
+/// The command is shown whole: labels for inline arguments, and numbered lines
+/// for each argument with line breaks, with escapes colored in both.
+fn assert_command(
+    window: &gtk::Window,
+    widgets: &[gtk::Widget],
+    labels: &[gtk::Label],
+    review: &Review,
+) {
+    let mut blocks = widgets
+        .iter()
+        .filter_map(|widget| widget.clone().downcast::<numbered::NumberedLines>().ok());
+    for segment in command::segments(&review.command) {
+        let (label, styled) = match segment {
+            Segment::Inline(styled) => {
+                let label = labels
+                    .iter()
+                    .find(|label| label.text().as_str() == styled.text)
+                    .unwrap();
+                (label.clone(), styled)
+            }
+            Segment::Block { index, text } => {
+                let caption = block_caption(index, &text);
+                assert!(labels.iter().any(|label| label.text() == caption));
+                let block = blocks.next().unwrap();
+                assert_numbers(window, &block, &text);
+                (block.code(), text)
+            }
+        };
+        assert_code(&label, &styled);
+    }
+    assert!(blocks.next().is_none());
+}
+
+fn assert_code(label: &gtk::Label, styled: &Styled) {
+    assert_eq!(label.text().as_str(), styled.text);
+    assert!(label.has_css_class("monospace"));
+    assert!(label.is_selectable());
+    assert!(label.wraps());
+    assert!(!label.uses_markup());
+    assert!(!label.uses_underline());
+    assert_eq!(label.ellipsize(), gtk::pango::EllipsizeMode::None);
+    // Every row fits in the label, so nothing is clipped.
+    assert!(label.height() >= label.layout().pixel_size().1);
+    assert!(label.width() >= label.layout().pixel_size().0);
+    let color = gtk::pango::Color::parse(ESCAPE_COLOR).unwrap();
+    let colored: Vec<_> = label
+        .attributes()
+        .unwrap()
+        .attributes()
+        .iter()
+        .map(|attribute| {
+            let shown = attribute
+                .downcast_ref::<gtk::pango::AttrColor>()
+                .unwrap()
+                .color();
+            assert_eq!(shown.to_str(), color.to_str());
+            attribute.start_index() as usize..attribute.end_index() as usize
+        })
+        .collect();
+    assert_eq!(colored, styled.escapes);
+}
+
+/// Each line has a number left of its first row, and wrapped rows have none.
+fn assert_numbers(window: &gtk::Window, block: &numbered::NumberedLines, text: &Styled) {
+    let code = block.code();
+    let gutter = block.gutter_width();
+    let left = code
+        .compute_point(block, &gtk::graphene::Point::zero())
+        .unwrap();
+    assert!((f64::from(left.x()) - f64::from(gutter)).abs() < 0.5);
+    assert!(code.height() <= block.height());
+    let lines = text.text.split('\n').count();
+    assert_eq!(block.line_baselines().len(), lines);
+    // The widest number and two spaces fit left of the code.
+    let widest = code.create_pango_layout(Some(&format!("{lines}  ")));
+    assert_eq!(gutter, widest.pixel_size().0);
+    let layout = code.layout();
+    let rows = layout.line_count();
+    if text.text.contains("wrapped") {
+        assert!(rows > i32::try_from(lines).unwrap());
+    }
+
+    let (horizontal, vertical) = (gtk::Orientation::Horizontal, gtk::Orientation::Vertical);
+    // Measured sizes include the block's own margins.
+    let across = block.margin_start() + block.margin_end();
+    let down = block.margin_top() + block.margin_bottom();
+    let (minimum, natural, ..) = code.measure(horizontal, -1);
+    assert_eq!(
+        block.measure(horizontal, -1),
+        (minimum + gutter + across, natural + gutter + across, -1, -1)
+    );
+    for (width, code_width) in [(-1, -1), (block.width() + across, code.width())] {
+        let (minimum, natural, ..) = code.measure(vertical, code_width);
+        let (block_minimum, block_natural, ..) = block.measure(vertical, width);
+        assert_eq!(
+            (block_minimum, block_natural),
+            (minimum + down, natural + down)
+        );
+    }
+    let discarded = numbered::NumberedLines::new(|_| ()).code();
+    assert!(discarded.parent().is_none());
+
+    let (stride, pixels) = render(window, block);
+    let gutter = usize::try_from(gutter).unwrap();
+    let mut iter = layout.iter();
+    for _ in 0..rows {
+        let (_, extents) = iter.line_extents();
+        let to_pixels = |units: i32| usize::try_from(units / gtk::pango::SCALE).unwrap();
+        let painted = (to_pixels(extents.y()) + 2..to_pixels(extents.y() + extents.height()) - 2)
+            .any(|y| {
+                pixels
+                    .iter()
+                    .skip(y * stride)
+                    .take(gutter)
+                    .any(|[alpha, ..]| *alpha > 100)
+            });
+        assert_eq!(painted, iter.line_readonly().unwrap().is_paragraph_start());
+        iter.next_line();
+    }
+}
+
 fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review) {
     let (title, heading, secret_label) = wording(review.kind);
     assert_eq!(window.title().as_deref(), Some(title));
@@ -185,7 +308,6 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
         review.run_as_user.as_ref(),
         review.prompt.as_ref(),
         prompt_process.as_ref(),
-        Some(&format_command(&review.command)),
     ]
     .into_iter()
     .flatten()
@@ -200,14 +322,7 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
         assert!(label.wraps());
         assert_eq!(label.ellipsize(), gtk::pango::EllipsizeMode::None);
     }
-    let command = format_command(&review.command);
-    assert!(
-        labels
-            .iter()
-            .find(|label| label.text().as_str() == command)
-            .unwrap()
-            .has_css_class("monospace")
-    );
+    assert_command(window, widgets, &labels, review);
     let expander = widgets
         .iter()
         .find_map(|widget| widget.clone().downcast::<gtk::Expander>().ok())
@@ -256,22 +371,30 @@ fn assert_layout(window: &gtk::Window, widgets: &[gtk::Widget], review: &Review)
                 && f64::from(bounds.y() + bounds.height()) <= f64::from(window.height()) + 1.0
         );
     }
+    let adjustment = scroll.vadjustment();
     if review.reason.len() > 1000 {
-        let adjustment = scroll.vadjustment();
         assert!(
             adjustment.upper() > adjustment.page_size(),
             "long content must scroll"
         );
         adjustment.set_value(adjustment.upper() - adjustment.page_size());
         assert!(adjustment.value() > 0.0);
+    } else {
+        assert!(
+            adjustment.upper() <= adjustment.page_size(),
+            "a short request must fit without scrolling"
+        );
     }
 }
 
-/// Average red, green, and blue of the enabled Authorize button, as rendered.
-fn authorize_color(window: &gtk::Window, authorize: &gtk::Button) -> [u64; 3] {
+/// A widget as rendered: pixels per row, and each pixel as alpha, red, green, blue.
+fn render(window: &gtk::Window, widget: &impl IsA<gtk::Widget>) -> (usize, Vec<[u8; 4]>) {
     let snapshot = gtk::Snapshot::new();
-    let (width, height) = (authorize.width(), authorize.height());
-    gtk::WidgetPaintable::new(Some(authorize)).snapshot(
+    let (width, height) = (widget.width(), widget.height());
+    // Fix the texture's origin and size at the widget's own.
+    let bounds = gtk::graphene::Rect::new(0.0, 0.0, 1.0, 1.0);
+    snapshot.append_color(&gtk::gdk::RGBA::TRANSPARENT, &bounds);
+    gtk::WidgetPaintable::new(Some(widget)).snapshot(
         &snapshot,
         f64::from(width),
         f64::from(height),
@@ -280,18 +403,29 @@ fn authorize_color(window: &gtk::Window, authorize: &gtk::Button) -> [u64; 3] {
         .renderer()
         .unwrap()
         .render_texture(snapshot.to_node().unwrap(), None);
-    let stride = usize::try_from(texture.width()).unwrap() * 4;
-    let mut pixels = vec![0; stride * usize::try_from(texture.height()).unwrap()];
-    texture.download(&mut pixels, stride);
+    let columns = usize::try_from(texture.width()).unwrap();
+    let mut bytes = vec![0; columns * 4 * usize::try_from(texture.height()).unwrap()];
+    texture.download(&mut bytes, columns * 4);
     // The default download format is native-endian ARGB.
+    let pixels = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| u32::from_ne_bytes(*pixel).to_be_bytes())
+        .collect();
+    (columns, pixels)
+}
+
+/// Average red, green, and blue of the Authorize button, as rendered.
+fn authorize_color(window: &gtk::Window, authorize: &gtk::Button) -> [u64; 3] {
+    let (_, pixels) = render(window, authorize);
     let mut sum = [0; 3];
-    for pixel in pixels.as_chunks::<4>().0 {
-        let [_, red, green, blue] = u32::from_ne_bytes(*pixel).to_be_bytes();
-        sum[0] += u64::from(red);
-        sum[1] += u64::from(green);
-        sum[2] += u64::from(blue);
+    for [_, red, green, blue] in &pixels {
+        sum[0] += u64::from(*red);
+        sum[1] += u64::from(*green);
+        sum[2] += u64::from(*blue);
     }
-    let count = u64::try_from(pixels.len() / 4).unwrap();
+    let count = u64::try_from(pixels.len()).unwrap();
     sum.map(|channel| channel / count)
 }
 
@@ -341,13 +475,6 @@ fn run_scenario(scenario: &str) {
             return gtk::glib::ControlFlow::Continue;
         };
         if !window.is_mapped() || window.height() == 0 {
-            return gtk::glib::ControlFlow::Continue;
-        }
-        if scenario_for_driver == "layout-scaled" && stage == 0 {
-            gtk::Settings::default()
-                .unwrap()
-                .set_gtk_font_name(Some("Sans 20"));
-            stage = 1;
             return gtk::glib::ControlFlow::Continue;
         }
         let widgets = descendants(window.upcast_ref());
@@ -468,6 +595,13 @@ fn run_scenario(scenario: &str) {
     // Retain a harmless replacement file so the stdout guard can still restore itself.
     if scenario == "broken-pipe" {
         pipe.reader = std::fs::File::open("/dev/null").unwrap();
+    }
+    if scenario == "layout-scaled" {
+        gtk::gdk::set_allowed_backends("wayland");
+        gtk::init().unwrap();
+        gtk::Settings::default()
+            .unwrap()
+            .set_gtk_font_name(Some("Sans 20"));
     }
     let status = run(args);
     let output = pipe.output();

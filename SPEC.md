@@ -56,7 +56,9 @@ askpass --review --kind ssh
   reason supplied by its caller.
 - Accept UTF-8 display values. The integrating caller must render any non-UTF-8
   path or argument bytes into an unambiguous escaped display form before passing
-  them, while retaining the original bytes for command execution.
+  them, while retaining the original bytes for command execution. Command
+  arguments use the notation `\n`, `\r`, `\t`, `\"`, `\\`, `\u{...}`, and `\xNN`;
+  a backslash that starts none of these is literal.
 - Reject duplicate singleton fields, missing values, malformed UIDs/origins,
   unsupported options, and oversized total input before opening a window.
   Bound the complete request to 16 KiB of display text, and show a clear error
@@ -79,9 +81,13 @@ The structured `--review` mode is required for the `approve` integration.
      the selectable working directory on the next line.
   2. A selectable monospace command block that wraps without truncation.
      Display the supplied command without adding a `sudo` prefix.
-     Show ordinary arguments without quotes; escape whitespace,
-     backslashes, and control characters within arguments, and display empty
-     arguments as `\0`.
+     Undo the caller's escaping of line breaks, quotes, and backslashes. Show
+     ordinary arguments without quotes and others in single quotes, as in a
+     shell. Give each argument with line breaks its own captioned block with
+     numbered lines and wrapped text indented past the numbers, so wrapping
+     and line breaks cannot be confused. Keep tabs, control characters,
+     non-ASCII characters escaped by the caller, and raw bytes as escapes, in a
+     color that literal text never has.
   3. The caller-provided reason, without a separate label.
   4. Always-visible identity rows: `Run as` (sudo only), `Requested by`, and,
      for ssh, `SSH prompt` and `Prompted by` (PID and executable).

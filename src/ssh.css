@@ -27,3 +27,15 @@ button.suggested-action:not(:disabled):active {
     border-color: #4c205b;
     background-image: image(#602b72);
 }
+
+/* The dialog opens with an empty field, so the disabled button is tinted too:
+   muted enough to read as disabled, but visibly not a sudo request. */
+button.suggested-action:disabled {
+    color: #b9a0c4;
+    border-color: #3d1a49;
+    background-image: image(#4b2b57);
+}
+
+label.request-heading {
+    color: #d3a0e4;
+}

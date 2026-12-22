@@ -106,7 +106,9 @@ The structured `--review` mode is required for the `approve` integration.
   including its text, controls, and focus indicators. Any project CSS must
   preserve contrast and visible keyboard focus.
 - Color-code the kinds through the accent on the Authorize button, focus
-  indicators, and selected text: sudo keeps GTK's blue, ssh uses purple. Color
+  indicators, and selected text: sudo keeps GTK's blue, ssh uses purple. Ssh
+  also tints the heading and the disabled Authorize button, so the kind is
+  visible before anything is typed. Color
   only supplements the title, heading, and field label, which name the kind.
 - The compositor controls final placement and focus. Document a niri
   `open-floating true` rule for the app ID if testing shows it is needed.

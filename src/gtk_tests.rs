@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const PASSWORD: &str = "sëcret<&%_test";
+/// Driver ticks to wait for GTK to repaint before reading rendered colors.
+const REPAINT_TICKS: u32 = 5;
 const TEST_NAME: &str = "gtk_tests::dialog_contracts";
 
 struct PasswordPipe {
@@ -293,6 +295,29 @@ fn authorize_color(window: &gtk::Window, authorize: &gtk::Button) -> [u64; 3] {
     sum.map(|channel| channel / count)
 }
 
+/// Before anything is typed, SSH is already purple in the heading and the
+/// disabled button, while sudo keeps the theme's neutral colors for both.
+fn assert_opening_colors(
+    window: &gtk::Window,
+    widgets: &[gtk::Widget],
+    authorize: &gtk::Button,
+    kind: Kind,
+) {
+    let heading = widgets
+        .iter()
+        .find(|widget| widget.has_css_class("request-heading"))
+        .unwrap()
+        .color();
+    let heading_purple = heading.green() + 0.1 < heading.red().min(heading.blue());
+    let [red, green, blue] = authorize_color(window, authorize);
+    let button_purple = green + 10 < red.min(blue);
+    assert_eq!(
+        (heading_purple, button_purple),
+        (kind == Kind::Ssh, kind == Kind::Ssh),
+        "{kind:?}: {heading:?}, {red} {green} {blue}"
+    );
+}
+
 fn run_scenario(scenario: &str) {
     let args = request(scenario);
     let review = parse_review(args.clone()).unwrap();
@@ -331,9 +356,18 @@ fn run_scenario(scenario: &str) {
             .find_map(|widget| widget.clone().downcast::<gtk::PasswordEntry>().ok())
             .unwrap();
         let authorize = button(&widgets, "Authorize");
-        if repaints == 0 {
+        let checks_colors = matches!(scenario_for_driver.as_str(), "cancel" | "layout-ssh");
+        if repaints <= REPAINT_TICKS {
             assert_layout(&window, &widgets, &review);
             assert!(!authorize.is_sensitive());
+            if checks_colors {
+                // Let GTK paint the dialog as it opens, with an empty field.
+                if repaints < REPAINT_TICKS {
+                    repaints += 1;
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                assert_opening_colors(&window, &widgets, &authorize, review.kind);
+            }
         }
         if scenario_for_driver == "empty" && stage == 0 {
             password.emit_activate();
@@ -342,16 +376,16 @@ fn run_scenario(scenario: &str) {
             stage = 1;
             return gtk::glib::ControlFlow::Continue;
         }
-        if repaints == 0 {
+        if repaints <= REPAINT_TICKS {
             password.set_text(PASSWORD);
             assert!(authorize.is_sensitive());
             password.set_text("");
             assert!(!authorize.is_sensitive());
             password.set_text(PASSWORD);
         }
-        if matches!(scenario_for_driver.as_str(), "cancel" | "layout-ssh") {
+        if checks_colors {
             // Let GTK restyle and repaint the button now that it is enabled.
-            if repaints < 10 {
+            if repaints < 2 * REPAINT_TICKS {
                 repaints += 1;
                 return gtk::glib::ControlFlow::Continue;
             }

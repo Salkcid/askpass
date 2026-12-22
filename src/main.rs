@@ -191,6 +191,7 @@ fn review_details(review: &Review, heading: &str) -> gtk::ScrolledWindow {
     heading_style.insert(gtk::pango::AttrInt::new_weight(gtk::pango::Weight::Bold));
     heading_style.insert(gtk::pango::AttrFloat::new_scale(1.3));
     heading.set_attributes(Some(&heading_style));
+    heading.add_css_class("request-heading");
     origin.append(&heading);
     let path = text_label(&review.working_directory);
     path.set_selectable(true);
